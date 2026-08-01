@@ -222,7 +222,7 @@ class PipeSelectionEngine:
 # ==========================================
 # ANA TAB YAPISI (3 SEKME)
 # ==========================================
-st.title("⚓ Gemi İnşa Mekanik Tasarım & Donatım Modülü v4.1")
+st.title("⚓ Gemi İnşa Mekanik Tasarım & Donatım Modülü v4.2")
 
 tab1, tab2, tab3 = st.tabs([
     "🤖 Otomatik Klas Boru & Malzeme Önerici", 
@@ -388,7 +388,7 @@ with tab2:
 # ==========================================
 with tab3:
     st.header("⚓ LR Rules SSC & SOLAS Sintine, Yangın & Balast Tasarımı")
-    st.markdown("Lloyd's Register (LR Rules SSC, Pt. 15, Ch. 2) standartlarına göre Main Bilge Line, Branch Bilge Suction Pipes ve Capacity of Bilge Pump hesaplamaları.")
+    st.markdown("Lloyd's Register (LR Rules SSC, Pt. 15, Ch. 2) standartlarına göre Main Bilge Line, Branch Bilge Suction Pipes, Bilge Pump ve SOLAS Yangın Pompası Oranları.")
 
     def calculate_lr_bilge_fire_ballast(
         L_m: float, 
@@ -400,36 +400,35 @@ with tab3:
         ballast_vol_m3: float, 
         target_hours: float
     ):
-        # Standard DN Listesi
         dn_list = [40, 50, 65, 80, 100, 125, 150, 200, 250, 300]
 
         # 1. MAIN BILGE LINE (LR Rules SSC, Pt 15, Ch 2, Sec 7, par. 7.1.1)
-        # d_M = 25 + 1.68 * [L*(B+D)]^0.5
         d_M_calc = 25.0 + 1.68 * math.sqrt(L_m * (B_m + D_m))
         selected_dn_main = next((dn for dn in dn_list if dn >= d_M_calc), 300)
 
         # 2. BRANCH BILGE SUCTION PIPES (LR Rules SSC, Pt 15, Ch 2, Sec 15, par. 15.12.2)
-        # d_b = 2.15 * [C*(B+D)]^0.5 + 25
         d_b_calc = 2.15 * math.sqrt(C_m * (B_m + D_m)) + 25.0
         selected_dn_branch = next((dn for dn in dn_list if dn >= d_b_calc), 300)
 
         # 3. CAPACITY OF BILGE PUMP (LR Rules SSC, Pt 15, Ch 2, Sec 8, par. 8.3.2)
-        # Q_calc = 0.00575 * d_M^2
         q_bilge_calc_m3h = 0.00575 * (d_M_calc ** 2)
-        selected_pump_m3h = math.ceil(q_bilge_calc_m3h / 5.0) * 5.0  # Bir üst 5'lik basamağa yuvarla
+        selected_bilge_pump_m3h = math.ceil(q_bilge_calc_m3h / 5.0) * 5.0
 
-        # 4. SOLAS Reg. II-2 Hidrant Basıncı Kuralları
+        # 4. SOLAS Reg. II-2 & LR YANGIN POMPASI ORANI KURALI
+        # Kural: Her bir yangın pompasının kapasitesi, Sintine Pompasının %80'inden küçük olamaz ve min 25 m3/h olmalıdır.
+        q_fire_min_by_rule = max(25.0, 0.80 * selected_bilge_pump_m3h)
+        selected_fire_pump_m3h = math.ceil(q_fire_min_by_rule / 5.0) * 5.0
+
         if "Yolcu" in ship_type:
             p_hydrant_req = 4.0 if gt_tonnage >= 4000 else 3.0
         else:
             p_hydrant_req = 2.7 if gt_tonnage >= 6000 else 2.5
             
-        q_fire_m3h = max(25.0, q_bilge_calc_m3h * 0.8)
-        area_fire = (q_fire_m3h / 3600.0) / 2.5
+        area_fire = (selected_fire_pump_m3h / 3600.0) / 2.5
         d_fire_calc_mm = math.sqrt((4.0 * area_fire) / math.pi) * 1000.0
         selected_dn_fire = next((dn for dn in dn_list if dn >= d_fire_calc_mm), 300)
 
-        # 5. Balast Kapasitesi
+        # 5. BALAST SİSTEMİ
         q_ballast_m3h = ballast_vol_m3 / target_hours if target_hours > 0 else 0
         area_ballast = (q_ballast_m3h / 3600.0) / 2.0
         d_ballast_calc_mm = math.sqrt((4.0 * area_ballast) / math.pi) * 1000.0
@@ -441,9 +440,10 @@ with tab3:
             "d_b_calc": round(d_b_calc, 2),
             "dn_branch": f"DN{selected_dn_branch}",
             "q_bilge_calc": round(q_bilge_calc_m3h, 2),
-            "selected_pump": selected_pump_m3h,
+            "selected_bilge_pump": selected_bilge_pump_m3h,
+            "q_fire_min_rule": round(q_fire_min_by_rule, 2),
+            "selected_fire_pump": selected_fire_pump_m3h,
             "hydrant_required_bar": p_hydrant_req,
-            "fire_pump_flow_m3h": round(q_fire_m3h, 1),
             "fire_recommended_dn": f"DN{selected_dn_fire}",
             "ballast_pump_flow_m3h": round(q_ballast_m3h, 1),
             "ballast_recommended_dn": f"DN{selected_dn_ballast}"
@@ -479,20 +479,21 @@ with tab3:
             st.write(f"**Branch Bilge Suction ($d_b$):** `{res['d_b_calc']} mm` $\Rightarrow$ `{res['dn_branch']}`")
             st.caption("📌 LR Rules SSC, Pt. 15, Ch. 2, Sec. 15, par. 15.12.2")
             
-            st.write(f"**Calculated Pump Flow ($Q$):** `{res['q_bilge_calc']} m³/h`")
-            st.write(f"**Selected Bilge Pump:** `{res['selected_pump']} m³/h`")
+            st.write(f"**Hesaplanan Sintine Debisi ($Q$):** `{res['q_bilge_calc']} m³/h`")
+            st.write(f"**Seçilen Sintine Pompa Kapasitesi:** `{res['selected_bilge_pump']} m³/h`")
             st.caption("📌 LR Rules SSC, Pt. 15, Ch. 2, Sec. 8, par. 8.3.2 ($Q = 0.00575 \\cdot d_M^2$)")
 
         with c2:
-            st.markdown("### 🌊 Balast Devresi")
-            st.write(f"**Hedef Süre:** `{ballast_hrs} Saat`")
-            st.write(f"**Gerekli Pompa Debisi:** `{res['ballast_pump_flow_m3h']} m³/h`")
-            st.write(f"**Önerilen Boru Çapı:** `{res['ballast_recommended_dn']}`")
-            st.caption("📌 Max 2.0 m/s hız sınırına göredir.")
+            st.markdown("### 🔴 Yangın (Fire Main) Devresi")
+            st.write(f"**SOLAS Min. Yangın Pompa Debisi (%80 Q_sintine):** `{res['q_fire_min_rule']} m³/h`")
+            st.write(f"**Seçilen Yangın Pompa Kapasitesi:** `{res['selected_fire_pump']} m³/h`")
+            st.write(f"**Önerilen Yangın Hattı Çapı:** `{res['fire_recommended_dn']}`")
+            st.write(f"**Min. Hidrant Basıncı:** `{res['hydrant_required_bar']} Bar`")
+            st.caption("📌 SOLAS Reg. II-2: $Q_{\\text{yangin}} \\ge 0.80 \\cdot Q_{\\text{sintine}}$ ve min 25 m³/h.")
 
         with c3:
-            st.markdown("### 🔴 Yangın (Fire Main) Devresi")
-            st.write(f"**Yangın Pompa Debisi:** `{res['fire_pump_flow_m3h']} m³/h`")
-            st.write(f"**Önerilen Hat Çapı:** `{res['fire_recommended_dn']}`")
-            st.write(f"**Min. Hidrant Basıncı:** `{res['hydrant_required_bar']} Bar`")
-            st.caption("📌 SOLAS Reg. II-2 Standartlarına uygundur.")
+            st.markdown("### 🌊 Balast Devresi")
+            st.write(f"**Hedef Süre:** `{ballast_hrs} Saat`")
+            st.write(f"**Gerekli Balast Pompa Debisi:** `{res['ballast_pump_flow_m3h']} m³/h`")
+            st.write(f"**Önerilen Boru Çapı:** `{res['ballast_recommended_dn']}`")
+            st.caption("📌 Max 2.0 m/s hız sınırına göredir.")
